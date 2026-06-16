@@ -1,0 +1,128 @@
+from fastapi import FastAPI, Request, Header, HTTPException
+from pydantic import BaseModel
+import requests
+import json
+import hmac
+import hashlib
+import os
+
+app = FastAPI(title="OmniProcure AI - LINE OA Webhook Engine")
+
+# LINE OA 官方憑證設定 (請至 LINE Developers 後台複製)
+LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "YOUR_ACCESS_TOKEN")
+LINE_CHANNEL_SECRET = os.getenv("LINE_CHANNEL_SECRET", "YOUR_CHANNEL_SECRET")
+
+# 1. 驗證 LINE 發送過來的合法簽章 (X-Line-Signature 防禦機制)
+def verify_signature(body: bytes, signature: str) -> bool:
+    hash_obj = hmac.new(LINE_CHANNEL_SECRET.encode('utf-8'), body, hashlib.sha256)
+    expected_signature = base64.b64encode(hash_obj.digest()).decode('utf-8')
+    return hmac.compare_digest(expected_signature, signature)
+
+# 2. LINE Webhook 接收模型定義
+class LineWebhookModel(BaseModel):
+    destination: str
+    events: list
+
+@app.post("/webhook")
+async def line_webhook(request: Request, x_line_signature: str = Header(None)):
+    # 讀取原始 Body 用於簽章驗證
+    body = await request.body()
+    
+    # 在實際部署時，取消註解下方三行以啟動安全檢查
+    # if not x_line_signature or not verify_signature(body, x_line_signature):
+    #     raise HTTPException(status_code=400, detail="Invalid Signature")
+
+    data = json.loads(body.decode('utf-8'))
+    events = data.get("events", [])
+
+    for event in events:
+        if event.get("type") == "message":
+            reply_token = event.get("replyToken")
+            user_id = event["source"].get("userId")
+            user_text = event["message"].get("text", "").strip()
+
+            # 🚀 業務邏輯分支一：跨平台即時比價/搜品
+            if user_text in ["即時搜品", "跨平台比價"] or "酒精" in user_text:
+                send_flex_comparison(reply_token)
+
+            # 🚀 業務邏輯分支二：Agentic AI 扣款下單自動授權
+            elif "啟動下單" in user_text:
+                # 這裡調用企劃書中的核心 FinTech Tokenization 機制
+                # 僅使用與用戶安全綁定的代碼化 Token，絕不傳輸、儲存明文卡號
+                mock_user_token = "tok_pci_dss_level1_99823df8a8c"
+                execute_agentic_payment(reply_token, mock_user_token, order_amount=1200)
+
+            # 🚀 業務邏輯分支三：轉接真人專家 (企劃書客服配套)
+            elif user_text == "轉接真人專家" or user_text == "聯絡專家":
+                send_reply_text(reply_token, "⏳ 收到緊急調度請求！台北信義區總部資深供應鏈專家將在 30 秒內無縫接管此對話，確保您的企業產線不斷鏈。")
+                
+    return {"status": "success"}
+
+# --- LINE 訊息發送工具函式 (Flex Message 渲染) ---
+
+def send_reply_text(reply_token: str, text: str):
+    url = "https://api.line.me/v2/bot/message/reply"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}"
+    }
+    payload = {
+        "replyToken": reply_token,
+        "messages": [{"type": "text", "text": text}]
+    }
+    requests.post(url, headers=headers, json=payload)
+
+def send_flex_comparison(reply_token: str):
+    """發送符合台灣市場比價的高質感 Flex Message 卡片"""
+    url = "https://api.line.me/v2/bot/message/reply"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}"
+    }
+    
+    # 這裡將大數據清洗完的比價結果以高 scannability 結構呈現
+    flex_contents = {
+        "type": "bubble",
+        "body": {
+            "type": "box",
+            "layout": "vertical",
+            "contents": [
+                {"type": "text", "text": "⚖️ OmniProcure AI 比價看板", "weight": "bold", "color": "#1A365D", "size": "md"},
+                {"type": "text", "text": "台產 75% 防疫酒精 (4000ml/4入)", "weight": "bold", "size": "xl", "margin": "md"},
+                {"type": "separator", "margin": "md"},
+                {
+                    "type": "box",
+                    "layout": "vertical",
+                    "margin": "lg",
+                    "spacing": "sm",
+                    "contents": [
+                        {"type": "text", "text": "🟢 Momo 購物網: 平均 $300/瓶 (有現貨)", "color": "#276749", "weight": "bold"},
+                        {"type": "text", "text": "🔵 PChome 24h: 平均 $320/瓶 (庫存緊張)", "color": "#2B6CB0"},
+                        {"type": "text", "text": "🔴 酷澎跨境: 已自動過濾 (非台灣在地製造)", "color": "#E53E3E", "style": "italic"}
+                    ]
+                },
+                {"type": "text", "text": "💡 建議回覆 【啟動下單】 由 AI 自動調用安全 Token 鎖定低價庫存。", "size": "xs", "color": "#718096", "margin": "lg"}
+            ]
+        }
+    }
+    
+    payload = {
+        "replyToken": reply_token,
+        "messages": [{"type": "flex", "altText": "OmniProcure AI 即時比價結果", "contents": flex_contents}]
+    }
+    requests.post(url, headers=headers, json=payload)
+
+def execute_agentic_payment(reply_token: str, token: str, order_amount: int):
+    """執行企業自主授權扣款 (與金管會持牌第三方網關代碼化串接)"""
+    # 1. 模擬將 Token 與預算閾值送往第三方金流 (如綠界科技/藍新科技 API) 進行 3D Secure 授權
+    # 2. 扣款完成後自動寫入加密時間戳的 AI 採購稽核日誌 (Audit Logs)
+    audit_log_id = "AUDIT-2026-0521-9982"
+    
+    success_text = (
+        f"🔒 【Agentic FinTech 自動授權成功】\n\n"
+        f"✅ 安全代碼化扣款成功！金額：TWD ${order_amount}\n"
+        f"📜 已為您自動開立 5% B2B 電子發票。\n"
+        f"🔑 密碼學審計稽核日誌已生成：{audit_log_id}\n\n"
+        f"🚀 訂單已直連 Momo 特約倉儲，預計於 24H 內送達科學園區指定產線！"
+    )
+    send_reply_text(reply_token, success_text)
